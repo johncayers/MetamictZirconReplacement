@@ -9,9 +9,9 @@ import matplotlib.pyplot as plt
 
 # --- constants -------------------------------------------------------------
 N_A = 6.02214076e23          # Avogadro's number (1/mol)
-C_SIO2 = 1 / 3               # atomic conc. of Si in SiO2
-C_MZ = 1 / 6                 # atomic conc. of Si in ZrSiO4 (6 atoms/formula unit)
-X29_SIO2 = 0.99908           # 29Si atomic fraction in spike SiO2
+C_SIO2 = 1            # atomic conc. of Si in SiO2 = 1 Si atom per molecule of SiO2
+C_MZ = 1                 # atomic conc. of Si in ZrSiO4 = 1 atom per molecule
+X29_SIO2 = 0.99          # 29Si atomic fraction in spike SiO2
 X28_SIO2 = 1 - X29_SIO2      # 28Si atomic fraction in spike SiO2
 # Natural Si abundance in metamict zircon (ASSUMPTION - edit if measured)
 X28_MZ = 0.92223
@@ -23,11 +23,9 @@ KG_H2O = 120e-6
 
 # --- experiments: id, duration (d), d29Si_hz (permil), w_29SiO2 (g) --------- d29Si_hz = d29Si_hz
 experiments = [
-    (14, 3, 41256.4, 1.768e-3),
-    (16, 7, 46189.2, 2.073e-3),
-    (15, 19, 15195.9, 1.695e-3),
-    (17, 1, 0.20, 1.3e-3),
-    (18, 1, 3, 1.5193e-3),
+    (14, 3, 6380, 1.768e-3),
+    (16, 7, 17891, 2.073e-3),
+    (15, 19, 13253, 1.695e-3),
 ]
 
 

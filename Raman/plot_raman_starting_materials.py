@@ -6,8 +6,7 @@ import matplotlib.pyplot as plt
 FILES = [
     "Mud_Tank_20231201.CSV",
     "AFG_Zir05_SM_Avg.csv",
-    "Norway_Zircon_2-2_Avg.csv",
-]
+    ]
 
 fig, ax = plt.subplots(figsize=(8, 5))
 
