@@ -1,0 +1,20 @@
+{
+  "journals": {
+    "Nature": "0028-0836",
+    "Nature Geoscience": "1752-0894",
+    "Nature Communications": "2041-1723",
+    "Science Advances": "2375-2548",
+    "Geochimica et Cosmochimica Acta": "0016-7037",
+    "Chemical Geology": "0009-2541",
+    "American Mineralogist": "0003-004X",
+    "Geochemistry, Geophysics, Geosystems": "1525-2027"
+  },
+  "years": [
+    2010,
+    2020
+  ],
+  "selection": "article AND title matches one of the explicit regex terms",
+  "title_regex": "geochem|petrolog|petrogen|igneous|metamorph|partial melt|magma|magmatic|mantle melt|basalt|granite|granitoid|kimberlite|peridotite|eclogite|zircon|geochronolog|isotope geolog|isotopic composition|trace.element|rare.earth.element|mineral assemblage|mineral chemistry|fluid inclusion|oxygen fugacity|silicate melt|crustal evolution|mantle geochem|hydrothermal alteration|chemical weathering|carbonate geochem|stable isotope|radiogenic isotope|elemental fractionation",
+  "citation_snapshot": "time script is run",
+  "caution": "Title keyword filtering is conservative; not all discipline papers are included."
+}

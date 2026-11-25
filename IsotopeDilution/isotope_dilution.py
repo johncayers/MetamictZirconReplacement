@@ -2,16 +2,32 @@
 
 m_hz = C_SiO2 * m_SiO2 * (X29_SiO2 - R_hz * X28_SiO2)
        / (C_mz * (R_hz * X28_mz - X29_mz))
+
+Uncertainties are estimated by Monte Carlo: d29Si_hz, w_29SiO2 and KG_H2O are
+drawn from independent normal distributions (mean, sd) taken from the input
+file, and the equation is evaluated for every draw.
+
+Usage:
+    python isotope_dilution.py QS_input.csv
+    python isotope_dilution.py HZ_input.csv -n 200000 --seed 1 -o HZ_results.csv
+
+Input CSV columns (header names must match):
+    Expt, duration (d),
+    d29Si_hz (permil), d29Si_hz (permil)_sd,
+    w_29SiO2 (g),      w_29SiO2 (g)_sd,
+    KG_H2O,            KG_H2O_sd
 """
+import argparse
 import csv
+from pathlib import Path
+
 import numpy as np
-import matplotlib.pyplot as plt
 
 # --- constants -------------------------------------------------------------
 N_A = 6.02214076e23          # Avogadro's number (1/mol)
-C_SIO2 = 1            # atomic conc. of Si in SiO2 = 1 Si atom per molecule of SiO2
-C_MZ = 1                 # atomic conc. of Si in ZrSiO4 = 1 atom per molecule
-X29_SIO2 = 0.99          # 29Si atomic fraction in spike SiO2
+C_SIO2 = 1                   # atomic conc. of Si in SiO2 = 1 Si atom per molecule of SiO2
+C_MZ = 1                     # atomic conc. of Si in ZrSiO4 = 1 atom per molecule
+X29_SIO2 = 0.99              # 29Si atomic fraction in spike SiO2
 X28_SIO2 = 1 - X29_SIO2      # 28Si atomic fraction in spike SiO2
 # Natural Si abundance in metamict zircon (ASSUMPTION - edit if measured)
 X28_MZ = 0.92223
@@ -19,14 +35,14 @@ X29_MZ = 0.04685
 R_STD = 0.05074              # NBS28 29Si/28Si
 GFW_29SIO2 = 61.0            # g/mol
 GFW_ZIRCON = 183.31          # g/mol ZrSiO4 (91.224 + 28.086 + 4*15.999)
-KG_H2O = 120e-6
 
-# --- experiments: id, duration (d), d29Si_hz (permil), w_29SiO2 (g) --------- d29Si_hz = d29Si_hz
-experiments = [
-    (14, 3, 6380, 1.768e-3),
-    (16, 7, 17891, 2.073e-3),
-    (15, 19, 13253, 1.695e-3),
-]
+# --- input column names ----------------------------------------------------
+COL_ID = "Expt"
+COL_DAYS = "duration (d)"
+COL_DELTA = "d29Si_hz (permil)"
+COL_W = "w_29SiO2 (g)"
+COL_KG = "KG_H2O"
+SD = "_sd"
 
 
 def r_hz(delta29):
@@ -44,42 +60,120 @@ def molecules_hz(m_sio2, r):
     return num / den
 
 
-results = []
-rows = []
-print(f"{'Exp':>4} {'t(d)':>5} {'R_hz':>8} {'m_SiO2':>11} {'m_hz':>11} "
-      f"{'rate (mol/kgH2O/s)':>20} {'w_hz (g)':>11}")
-for exp, days, delta, w_si in experiments:
+def compute(days, delta, w_si, kg_h2o):
+    """Return (R_hz, m_SiO2, m_hz, rate, w_hz). Works on scalars or arrays."""
     r = r_hz(delta)
     m_sio2 = molecules_sio2(w_si)
     m_hz = molecules_hz(m_sio2, r)
     mol_hz = m_hz / N_A
     seconds = days * 86400
-    rate = mol_hz / KG_H2O / seconds            # mol hz / kg H2O / s
-    w_hz = rate * KG_H2O * seconds * GFW_ZIRCON  # g (rate * kg H2O * t * GFW)
-    results.append((days, w_hz))
-    rows.append([exp, days, delta, w_si, r, m_sio2, m_hz, rate, w_hz])
-    print(f"{exp:>4} {days:>5} {r:>8.4f} {m_sio2:>11.3e} {m_hz:>11.3e} "
-          f"{rate:>20.3e} {w_hz:>11.3e}")
+    rate = mol_hz / kg_h2o / seconds              # mol hz / kg H2O / s
+    w_hz = rate * kg_h2o * seconds * GFW_ZIRCON   # g (rate * kg H2O * t * GFW)
+    return r, m_sio2, m_hz, rate, w_hz
 
-with open("isotope_dilution_results.csv", "w", newline="") as f:
-    writer = csv.writer(f)
-    writer.writerow(["Experiment", "Duration_d", "delta29Si_hz_permil",
-                     "w_29SiO2_g", "R_hz", "m_SiO2_molecules",
-                     "m_hz_molecules", "rate_mol_hz_per_kgH2O_per_s",
-                     "w_hz_g"])
-    writer.writerows(rows)
 
-# --- plot ------------------------------------------------------------------
-t, w = np.array(results).T
-order = np.argsort(t)
-fig, ax = plt.subplots(figsize=(6, 4))
-ax.plot(t[order], w[order] * 1e3, "o-", color="tab:blue")
-for (exp, *_), ti, wi in zip(experiments, t, w):
-    ax.annotate(f"Exp {exp}", (ti, wi * 1e3), textcoords="offset points",
-                xytext=(6, -12))
-ax.set_xlabel("Time (days)")
-ax.set_ylabel("$w_{hz}$ (mg)")
-ax.set_title("Hydrothermal zircon formed vs. time")
-fig.tight_layout()
-fig.savefig("w_hz_vs_time.png", dpi=200)
-plt.show()
+def read_input(path):
+    """Read experiments from a CSV file; skips blank rows, tolerates a BOM."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        reader.fieldnames = [h.strip() for h in reader.fieldnames]
+        rows = []
+        for row in reader:
+            if not row.get(COL_ID, "").strip():
+                continue
+            rows.append({
+                "id": row[COL_ID].strip(),
+                "days": float(row[COL_DAYS]),
+                "delta": float(row[COL_DELTA]),
+                "delta_sd": float(row[COL_DELTA + SD]),
+                "w": float(row[COL_W]),
+                "w_sd": float(row[COL_W + SD]),
+                "kg": float(row[COL_KG]),
+                "kg_sd": float(row[COL_KG + SD]),
+            })
+    return rows
+
+
+R_MZ = X29_MZ / X28_MZ          # 29Si/28Si of metamict zircon
+R_SPIKE = X29_SIO2 / X28_SIO2    # 29Si/28Si of spike SiO2
+
+
+def monte_carlo(e, n, rng):
+    """Draw n normal samples of the uncertain inputs and propagate them.
+
+    Draws with R_hz outside (R_mz, R_spike), or with non-positive w_29SiO2 or
+    KG_H2O, are physically impossible (m_hz <= 0 or a near-zero denominator
+    that blows up) and are discarded. Returns (rate, w_hz, n_rejected).
+    """
+    delta = rng.normal(e["delta"], e["delta_sd"], n)
+    w_si = rng.normal(e["w"], e["w_sd"], n)
+    kg = rng.normal(e["kg"], e["kg_sd"], n)
+    r, _, _, rate, w_hz = compute(e["days"], delta, w_si, kg)
+    ok = (r > R_MZ) & (r < R_SPIKE) & (w_si > 0) & (kg > 0)
+    return rate[ok], w_hz[ok], int(n - ok.sum())
+
+
+def summarize(x):
+    """mean, sd, median, 2.5th and 97.5th percentiles."""
+    p2_5, med, p97_5 = np.percentile(x, [2.5, 50, 97.5])
+    return np.mean(x), np.std(x, ddof=1), med, p2_5, p97_5
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("input", help="input CSV file")
+    ap.add_argument("-o", "--output",
+                    help="output CSV (default: <input stem>_results.csv)")
+    ap.add_argument("-n", "--n-draws", type=int, default=100_000,
+                    help="Monte Carlo draws per experiment (default 100000)")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="random seed for reproducible results")
+    args = ap.parse_args()
+
+    in_path = Path(args.input)
+    out_path = Path(args.output) if args.output else \
+        in_path.with_name(f"{in_path.stem}_results.csv")
+    rng = np.random.default_rng(args.seed)
+    experiments = read_input(in_path)
+
+    header = ["Experiment", "Duration_d",
+              "delta29Si_hz_permil", "delta29Si_hz_permil_sd",
+              "w_29SiO2_g", "w_29SiO2_g_sd", "KG_H2O", "KG_H2O_sd",
+              "R_hz", "m_SiO2_molecules", "m_hz_molecules",
+              "rate_mol_hz_per_kgH2O_per_s",
+              "rate_MC_mean", "rate_MC_sd", "rate_MC_median",
+              "rate_MC_p2.5", "rate_MC_p97.5",
+              "w_hz_g",
+              "w_hz_MC_mean_g", "w_hz_MC_sd_g", "w_hz_MC_median_g",
+              "w_hz_MC_p2.5_g", "w_hz_MC_p97.5_g", "w_hz_MC_rel_sd_pct",
+              "MC_draws", "MC_rejected"]
+    rows = []
+
+    print(f"Input: {in_path}   Monte Carlo draws: {args.n_draws}")
+    print(f"{'Exp':>8} {'t(d)':>5} {'R_hz':>8} {'w_hz (g)':>11} "
+          f"{'MC mean':>11} {'MC sd':>10} {'2.5%':>11} {'97.5%':>11} {'rel sd':>7} {'rejected':>8}")
+    for e in experiments:
+        r, m_sio2, m_hz, rate, w_hz = compute(e["days"], e["delta"], e["w"], e["kg"])
+        rate_mc, w_mc, n_rej = monte_carlo(e, args.n_draws, rng)
+        rs = summarize(rate_mc)
+        ws = summarize(w_mc)
+        rel = 100 * ws[1] / ws[0]
+        rows.append([e["id"], e["days"],
+                     e["delta"], e["delta_sd"], e["w"], e["w_sd"],
+                     e["kg"], e["kg_sd"],
+                     r, m_sio2, m_hz, rate, *rs, w_hz, *ws, rel,
+                     args.n_draws, n_rej])
+        print(f"{e['id']:>8} {e['days']:>5g} {r:>8.4f} {w_hz:>11.3e} "
+              f"{ws[0]:>11.3e} {ws[1]:>10.2e} {ws[3]:>11.3e} {ws[4]:>11.3e} "
+              f"{rel:>6.2f}% {n_rej:>8}")
+
+    with open(out_path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(header)
+        writer.writerows(rows)
+    print(f"Results written to {out_path}")
+
+
+if __name__ == "__main__":
+    main()
