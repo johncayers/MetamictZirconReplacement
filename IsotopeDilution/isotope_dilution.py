@@ -7,6 +7,12 @@ Uncertainties are estimated by Monte Carlo: d29Si_hz, w_29SiO2 and KG_H2O are
 drawn from independent normal distributions (mean, sd) taken from the input
 file, and the equation is evaluated for every draw.
 
+Rates in the main output are averaged over each experiment's full duration.
+Interval ("instantaneous") rates are also written to
+<output stem>_interval_rates.csv: hz per kg H2O in each experiment minus that
+in the experiment of the next shortest duration (zero at t = 0), divided by
+the difference in duration.
+
 Usage:
     python isotope_dilution.py QS_input.csv
     python isotope_dilution.py HZ_input.csv -n 200000 --seed 1 -o HZ_results.csv
@@ -103,14 +109,48 @@ def monte_carlo(e, n, rng):
 
     Draws with R_hz outside (R_mz, R_spike), or with non-positive w_29SiO2 or
     KG_H2O, are physically impossible (m_hz <= 0 or a near-zero denominator
-    that blows up) and are discarded. Returns (rate, w_hz, n_rejected).
+    that blows up) and are discarded. Returns (rate, w_hz, n_rejected,
+    conc_draws) where conc_draws is mol hz / kg H2O for all n draws, with
+    rejected draws set to NaN (used for the interval rates).
     """
     delta = rng.normal(e["delta"], e["delta_sd"], n)
     w_si = rng.normal(e["w"], e["w_sd"], n)
     kg = rng.normal(e["kg"], e["kg_sd"], n)
-    r, _, _, rate, w_hz = compute(e["days"], delta, w_si, kg)
+    r, _, m_hz, rate, w_hz = compute(e["days"], delta, w_si, kg)
     ok = (r > R_MZ) & (r < R_SPIKE) & (w_si > 0) & (kg > 0)
-    return rate[ok], w_hz[ok], int(n - ok.sum())
+    conc = np.where(ok, m_hz / N_A / kg, np.nan)
+    return rate[ok], w_hz[ok], int(n - ok.sum()), conc
+
+
+def interval_rates(experiments, conc_mc):
+    """Instantaneous (interval) rates between successive experiment durations.
+
+    Experiments are sorted by duration and the hydrothermal-zircon amount,
+    normalized per kg H2O of each experiment (mol hz / kg H2O), is
+    differenced against the experiment of the next shortest duration; the
+    first interval starts from zero hz at t = 0:
+
+        rate(t_i-1 -> t_i) = (n_hz,i/kg_i - n_hz,i-1/kg_i-1) / (t_i - t_i-1)
+
+    Monte Carlo draws of the two experiments are independent, so draws are
+    paired element-wise; pairs where either draw was rejected are dropped.
+    A negative rate means the shorter experiment yielded more hz than the
+    longer one.
+    """
+    order = sorted(range(len(experiments)), key=lambda i: experiments[i]["days"])
+    rows = []
+    prev_id, prev_days, prev_conc, prev_mc = "start", 0.0, 0.0, None
+    for i in order:
+        e = experiments[i]
+        conc = molecules_hz(molecules_sio2(e["w"]), r_hz(e["delta"])) / N_A / e["kg"]
+        dt_s = (e["days"] - prev_days) * 86400
+        rate = (conc - prev_conc) / dt_s
+        mc = conc_mc[i] if prev_mc is None else conc_mc[i] - prev_mc
+        mc = mc[np.isfinite(mc)] / dt_s
+        rows.append([f"{prev_id}-{e['id']}", prev_days, e["days"],
+                     prev_conc, conc, rate, *summarize(mc)])
+        prev_id, prev_days, prev_conc, prev_mc = e["id"], e["days"], conc, conc_mc[i]
+    return rows
 
 
 def summarize(x):
@@ -153,9 +193,11 @@ def main():
     print(f"Input: {in_path}   Monte Carlo draws: {args.n_draws}")
     print(f"{'Exp':>8} {'t(d)':>5} {'R_hz':>8} {'w_hz (g)':>11} "
           f"{'MC mean':>11} {'MC sd':>10} {'2.5%':>11} {'97.5%':>11} {'rel sd':>7} {'rejected':>8}")
+    conc_mc = []
     for e in experiments:
         r, m_sio2, m_hz, rate, w_hz = compute(e["days"], e["delta"], e["w"], e["kg"])
-        rate_mc, w_mc, n_rej = monte_carlo(e, args.n_draws, rng)
+        rate_mc, w_mc, n_rej, conc = monte_carlo(e, args.n_draws, rng)
+        conc_mc.append(conc)
         rs = summarize(rate_mc)
         ws = summarize(w_mc)
         rel = 100 * ws[1] / ws[0]
@@ -173,6 +215,26 @@ def main():
         writer.writerow(header)
         writer.writerows(rows)
     print(f"Results written to {out_path}")
+
+    # --- interval (instantaneous) rates between successive durations --------
+    int_path = out_path.with_name(f"{out_path.stem}_interval_rates.csv")
+    int_rows = interval_rates(experiments, conc_mc)
+    int_header = ["Interval", "t_start_d", "t_end_d",
+                  "hz_start_mol_per_kgH2O", "hz_end_mol_per_kgH2O",
+                  "rate_mol_hz_per_kgH2O_per_s",
+                  "rate_MC_mean", "rate_MC_sd", "rate_MC_median",
+                  "rate_MC_p2.5", "rate_MC_p97.5"]
+    print("\nInterval rates (mol hz / kg H2O / s), relative to next shortest experiment")
+    print(f"{'Interval':>16} {'days':>7} {'rate':>11} {'MC mean':>11} "
+          f"{'MC sd':>10} {'2.5%':>11} {'97.5%':>11}")
+    for row in int_rows:
+        print(f"{row[0]:>16} {row[1]:>3g}-{row[2]:<3g} {row[5]:>11.3e} "
+              f"{row[6]:>11.3e} {row[7]:>10.2e} {row[9]:>11.3e} {row[10]:>11.3e}")
+    with open(int_path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(int_header)
+        writer.writerows(int_rows)
+    print(f"Interval rates written to {int_path}")
 
 
 if __name__ == "__main__":
