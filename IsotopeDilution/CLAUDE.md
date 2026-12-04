@@ -1,0 +1,2 @@
+- Keep input CSV header names exactly as the script's docstring lists them.
+- Edit `X28_MZ` and `X29_MZ` in `isotope_dilution.py` if measured abundances become available.
